@@ -180,5 +180,6 @@ function draw(ctx,m,j,title){
  txt(title||'Mi recorrido',450,432,63,true,'Lora',785);
  let pos=168+564*clamp(j/30/m.duration);
  ctx.fillStyle='#ffffff70';ctx.fillRect(168,472,564,7);ctx.fillStyle='white';ctx.fillRect(168,472,pos-168,7);dot(pos,475,10,'white');
- txt(($('online').checked?'OpenFreeMap · © OpenMapTiles · ':'')+'© OpenStreetMap contributors · Natural Earth',450,1554,18,false)
+ txt(($('online').checked?'OpenFreeMap · © OpenMapTiles · ':'')+'© OpenStreetMap contributors · Natural Earth',450,1536,18,false);
+ txt('https://github.com/davidvillarreal2901/Trama',450,1574,23,false);
 }
