@@ -74,9 +74,59 @@ function movie(raw,seconds,safe){
   total+=a.km;wt+=weight;return r
  });
  let duration=seconds*.89,frames=Math.round(seconds*30);
+ // Find compact runs of city trips before sampling the timeline. Short stays
+ // would otherwise disappear between two frames on multi-year exports.
+ const stops=[],online=$('online').checked;
+ let run;
+ function closeRun(){
+  if(run&&run.count>=2)stops.push(run);
+  run=null
+ }
+ routes.forEach((r,index)=>{
+  if(raw[index].fly){closeRun();return}
+  if(r.hidden)return;
+  const x=(r.xmin+r.xmax)/2,y=(r.ymin+r.ymax)/2;
+  const area=areas.slice(10).find(([,l,t,b])=>Math.abs(dlon(x-l-b/2))<.175&&Math.abs(y-t+b/2)<.175);
+  if((!area&&!online)||r.xmax-r.xmin>.18||r.ymax-r.ymin>.17){closeRun();return}
+  if(run&&(Math.max(run.e,r.xmax)-Math.min(run.w,r.xmin)>.18||Math.max(run.n,r.ymax)-Math.min(run.s,r.ymin)>.17||run.area!==area))closeRun();
+  if(!run)run={area,x,y,w:r.xmin,e:r.xmax,s:r.ymin,n:r.ymax,first:index,count:0};
+  run.last=index;run.count++;
+  run.w=Math.min(run.w,r.xmin);run.e=Math.max(run.e,r.xmax);
+  run.s=Math.min(run.s,r.ymin);run.n=Math.max(run.n,r.ymax);
+ });
+ closeRun();
+ const scenes=[];
+ stops.sort((a,b)=>Number(!!b.area)-Number(!!a.area)||b.count-a.count||b.last-a.last);
+ for(const stop of stops){
+  if(scenes.length>=Math.max(3,Math.floor(seconds/6)))break;
+  if(scenes.some(s=>(stop.area&&s.area===stop.area)||Math.hypot(s.x-stop.x,s.y-stop.y)<.22))continue;
+  const recent=stops.filter(r=>r.count>=stop.count*.7&&r.first>=stop.first&&
+   (stop.area?r.area===stop.area:Math.hypot(r.x-stop.x,r.y-stop.y)<.16))
+   .reduce((a,b)=>a.first>b.first?a:b,stop);
+  scenes.push(recent)
+ }
+ scenes.sort((a,b)=>a.first-b.first);
+ const reserved=Math.min(3.45,(duration*.59)/Math.max(1,scenes.length));
+ const boost=wt*reserved/(duration-.15-reserved*scenes.length);
+ let extra=0;
+ for(const scene of scenes){
+  const first=routes[scene.first],lastRoute=routes[scene.last];
+  scene.begin=first.w0+extra;
+  scene.finish=lastRoute.w1+extra+boost;
+  scene.origin=first.w0;
+  scene.length=lastRoute.w1-first.w0;
+  scene.focus=[(scene.w+scene.e)/2,(scene.s+scene.n)/2,Math.max(.118,(scene.e-scene.w)*1.36,(scene.n-scene.s)*1.33)];
+  extra+=boost;
+ }
  const states=[];let i=0;
  for(let j=0;j<frames;j++){
-  let q=clamp((j/30-.15)/(duration-.15))*wt;
+  const t=clamp((j/30-.15)/(duration-.15))*(wt+extra);
+  let q=t;
+  for(const scene of scenes){
+   if(t<scene.begin)break;
+   if(t>=scene.finish){q-=boost;continue}
+   q=scene.origin+scene.length*(t-scene.begin)/(scene.finish-scene.begin);break
+  }
   while(i+1<routes.length&&routes[i].w1<=q)i++;
   const a=routes[i],f=clamp((q-a.w0)/(a.w1-a.w0)),[x,y,k]=point(a.p,a.ds,f);
   states.push({i,x,y,k,f,km:a.base+a.km*f})
@@ -100,31 +150,17 @@ function movie(raw,seconds,safe){
   let f=all[2]>1.5*w?(v-w)/(all[2]-w):u;
   q.cam=[mix(x,all[0],f),mix(y,all[1],f),v*(1+.6*(1-smooth(j/30/1.3)))];
  });
- // Reserve close-ups when many years of travel compress a city into a few frames.
- if($('online').checked){
-  const used=[],span=150,limit=Math.floor(duration*30);
-  for(let at=80;at<limit-51;at+=span){
-   const near=states.slice(at-55,at+56);
-   if(near.some(s=>s.cam[2]<.28))continue;
-   let pick=-1,best=-Infinity;
-   for(let j=at-23;j<=at+23;j++){
-    const q=states[j],r=routes[q.i];
-    if(r.hidden||raw[q.i].fly||r.km<.5||r.km>55)continue;
-    const unique=used.every(p=>Math.hypot(q.x-p.x,q.y-p.y)>.25);
-    const score=(unique?100:0)-Math.abs(at-j)+Math.min(8,r.km);
-    if(score>best){pick=j;best=score}
-   }
-   if(pick<0)continue;
-   const target=states[pick];used.push(target);
-   const radius=Math.min(50,pick,limit-pick-1);
-   const source=states.slice(pick-radius,pick+radius+1);
-   for(let h=-radius;h<=radius;h++){
-    const amount=smooth((radius-Math.abs(h))/(radius-12));
-    const q=source[Math.round(radius+h*(1-amount))];
-    const [x,y,w]=q.cam,goal=.158,zoom=Math.exp(mix(Math.log(w),Math.log(goal),amount));
-    const s=w>goal*1.3?(w-zoom)/(w-goal):amount;
-    states[pick+h]={...q,cam:[mix(x,target.x,s),mix(y,target.y,s),zoom]};
-   }
+ // Keep the full urban extent steady during the visit, easing in and out
+ // in screen space so a distant road cannot drag the focus away.
+ for(const scene of scenes){
+  const start=.15+(duration-.15)*scene.begin/(wt+extra),end=.15+(duration-.15)*scene.finish/(wt+extra);
+  const ramp=Math.min(.91,(end-start)*.27);
+  const [cx,cy,size]=scene.focus;
+  for(let j=Math.ceil(start*30);j<end*30&&j<frames;j++){
+   const q=states[j],a=smooth(Math.min(j/30-start,end-j/30)/ramp);
+   const [x,y,w]=q.cam,v=Math.exp(mix(Math.log(w),Math.log(size),a));
+   const f=Math.abs(size-w)<.0001?a:(v-w)/(size-w);
+   q.cam=[mix(x,cx,f),mix(y,cy,f),v]
   }
  }
  return {total,states,routes,seconds,duration,frames}
@@ -180,6 +216,8 @@ function draw(ctx,m,j,title){
  txt(title||'Mi recorrido',450,432,63,true,'Lora',785);
  let pos=168+564*clamp(j/30/m.duration);
  ctx.fillStyle='#ffffff70';ctx.fillRect(168,472,564,7);ctx.fillStyle='white';ctx.fillRect(168,472,pos-168,7);dot(pos,475,10,'white');
- txt(($('online').checked?'OpenFreeMap · © OpenMapTiles · ':'')+'© OpenStreetMap contributors · Natural Earth',450,1536,18,false);
- txt('https://github.com/davidvillarreal2901/Trama',450,1574,23,false);
+ txt(($('online').checked?'OpenFreeMap · © OpenMapTiles · ':'')+'© OpenStreetMap contributors · Natural Earth',450,1541,18,false);
+ ctx.globalAlpha=.68;
+ txt('https://github.com/davidvillarreal2901/Trama',450,1568,14,false);
+ ctx.globalAlpha=1;
 }
