@@ -1,31 +1,34 @@
 # Trama
 
-Editor de viajes estático en español. Procesa la cronología de Google Maps en el navegador. No requiere claves, cuenta, compilación ni servidor de procesamiento.
+[Crear mi video](https://davidvillarreal2901.github.io/Trama/)
 
-## Publicar en GitHub Pages
+Trama convierte el historial de Google Maps en un video vertical. La cámara acompaña las rutas y el contador acumula los kilómetros a medida que avanza el tiempo.
 
-1. Descomprime el ZIP en tu computador. Crea un repositorio y sube el contenido de la carpeta que contiene este README. En la raíz deben quedar index.html, style.css, engine.js, app.js y la carpeta assets completa.
-2. En GitHub abre Settings → Pages → Build and deployment. Elige Deploy from a branch, main, /(root) y Save.
-3. Espera que finalice el despliegue y abre la dirección que muestra Pages. Las rutas de recursos son relativas. Si utilizas otra rama, elige esa rama.
-4. Nunca subas tu historial al repositorio. Elige el archivo dentro de la web publicada.
+## Cómo usar Trama
 
-Para probar localmente, ejecuta `python3 -m http.server 8000 --bind 127.0.0.1` en esta carpeta y abre http://127.0.0.1:8000 en Chrome de escritorio.
+1. Exporta tus rutas desde Google Maps y abre el archivo JSON en Trama.
+2. Deja **Desde** y **Hasta** en blanco para usar todo el historial. Si completas una sola fecha, el otro extremo se toma del archivo. Las dos fechas son inclusivas. Pulsa **Usar todo el historial** para borrar el filtro.
+3. Personaliza el título, la duración y la resolución. Usa la barra de reproducción para revisar los recorridos.
+4. Activa **Calles de todo el mundo** si deseas ver la red vial durante los acercamientos urbanos.
+5. Pulsa **Exportar video**, mantén la pestaña abierta y elige **Guardar** al terminar.
 
-## Uso
+## Mapas y privacidad
 
-Selecciona la exportación de Rutas en formato JSON. Se aceptan listas de actividades con coordenadas geo: y objetos semanticSegments con coordenadas latLng. La app toma la fecha inicial que aparece en cada actividad. Los dos extremos del intervalo son inclusivos. Si hay datos del año anterior, se elige ese año inicialmente. Cada registro de actividad se cuenta como un trayecto. El kilometraje suma las distancias declaradas. Si faltan, se calcula una aproximación a partir de los puntos disponibles. Los vuelos son esquemáticos. Los huecos de GPS dentro de una actividad pueden producir rectas. Las visitas sin actividad y los formatos antiguos de Takeout no se incluyen.
+El navegador procesa el archivo localmente. El sitio no guarda el historial en un servidor. Cierra o recarga la pestaña para finalizar la sesión.
 
-La animación utiliza una cámara automática y tiempo comprimido. La vista previa y la exportación usan el mismo motor de dibujo. Elige duración y resolución, exporta y pulsa Guardar. Mantén la pestaña abierta hasta finalizar. WebCodecs produce MP4 H.264 a 30 fps cuando está disponible. Como alternativa, MediaRecorder graba en tiempo real en MP4 o WebM según el navegador, con duración y fluidez variables. El video no incluye sonido. Para dispositivos con poca memoria prueba 720p y periodos cortos.
+El mapa de relieve mundial y las calles de Bogotá, Bucaramanga y Santa Marta se incluyen en la web. Al activar las calles mundiales, el navegador solicita a OpenFreeMap los sectores visibles en el mapa. El proveedor puede conocer tu IP y deducir zonas geográficas a partir de esas solicitudes. El JSON y las fechas permanecen en tu dispositivo. La cobertura depende de OpenStreetMap, de la escala y de la conexión. Si falla la descarga, Trama conserva el mapa base. El video muestra calles dibujadas sobre el mapa, sin fotografías panorámicas.
 
-## Privacidad y mapas
+El filtro de privacidad recorta los extremos de rutas terrestres y omite del dibujo los trayectos demasiado cortos. Las distancias siguen incluyéndolos. Revisa el video antes de compartirlo, ya que los patrones de viaje pueden revelar lugares frecuentes.
 
-La página carga siempre los mismos recursos del propio sitio. El archivo se lee en memoria sin enviarlo ni guardarlo en el servidor. El alojamiento recibe las solicitudes normales de la página. No hay analítica. Cierra o recarga la pestaña para descartar la sesión. El filtro de privacidad reduce el detalle de los extremos terrestres, pero no garantiza anonimato. Comprueba el resultado antes de compartirlo.
+## Formatos y precisión
 
-El mapa mundial es relieve sombreado, con textura y color estilizados. Incluye más detalle regional en Colombia y Río de Janeiro, y calles en Bogotá, Bucaramanga y Santa Marta. Fuera de esas zonas el zoom puede verse borroso. Para añadir áreas locales, crea imágenes georreferenciadas equirectangulares y registra sus límites en areas de engine.js. Las rutas de demostración son ficticias.
+Trama admite listas de actividades con coordenadas geo: y objetos semanticSegments con coordenadas latLng. Cada actividad válida se cuenta una vez según la fecha de inicio de su registro. Las visitas sin actividad y los formatos antiguos de Takeout no se incluyen. Se usan las distancias declaradas o, si faltan, una estimación según los puntos disponibles. Los vuelos se representan con arcos y puede haber líneas rectas donde faltan puntos GPS.
 
-## Atribuciones
+Para exportar se recomienda Chrome de escritorio. WebCodecs produce MP4 H.264 a 30 fps cuando está disponible. MediaRecorder permite MP4 o WebM según el navegador, con duración y fluidez variables. Los videos son silenciosos. Si el equipo tiene poca memoria, prueba 720p. Para historiales extensos conviene usar 60 segundos o filtrar por fechas para apreciar más detalle.
+
+## Créditos
 
 - Relieve y poblaciones de [Natural Earth](https://www.naturalearthdata.com/), dominio público.
-- Calles de [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), extracto de Colombia de [Geofabrik](https://download.geofabrik.de/south-america/colombia.html). Mantén los créditos en los videos.
-- Inter y Lora, SIL Open Font License. Licencias incluidas en assets.
-- mp4-muxer 5.2.2, MIT, distribuido sin modificar. [Código fuente](https://github.com/Vanilagy/mp4-muxer). Licencia en assets/mp4-LICENSE.txt.
+- [OpenFreeMap](https://openfreemap.org/) · © [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Calles locales del extracto de Colombia de [Geofabrik](https://download.geofabrik.de/south-america/colombia.html).
+- Inter y Lora, SIL Open Font License.
+- mp4-muxer, @mapbox/vector-tile, @mapbox/point-geometry y pbf. Licencias incluidas en assets.

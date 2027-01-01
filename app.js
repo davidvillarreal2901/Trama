@@ -13,7 +13,7 @@ const message=s=>$('note').textContent=s;
 function discard(){if(url)URL.revokeObjectURL(url);url='';$('download').hidden=true}
 function update(j){
  if(!m||!ready)return;
- frame=clamp(j,0,m.frames-1);draw(ctx,m,frame,$('title').value.trim());$('scrub').value=frame/(m.frames-1)*1000;
+ frame=clamp(j,0,m.frames-1);if(!busy&&loaded)streets.preview(m,frame);draw(ctx,m,frame,$('title').value.trim());$('scrub').value=frame/(m.frames-1)*1000;
  $('clock').textContent=(frame/30).toFixed(1)+' / '+m.seconds+' s'
 }
 function pause(){playing=false;$('play').textContent='▶';$('play').ariaLabel='Reproducir'}
@@ -21,7 +21,7 @@ function tick(now){if(!playing)return;update(Math.floor((now-start)*.03));if(fra
 $('play').onclick=()=>{if(!ready||!m||busy)return;if(playing)return pause();if(frame===m.frames-1)frame=0;start=performance.now()-frame/0.03;playing=true;$('play').textContent='Ⅱ';$('play').ariaLabel='Pausar';requestAnimationFrame(tick)};
 $('scrub').oninput=()=>{pause();if(m)update(Math.round((m.frames-1)*$('scrub').value/1000))};
 function refresh(){
- pause();discard();let lo=$('from').value,hi=$('to').value;
+ pause();discard();let lo=$('from').value||$('from').min,hi=$('to').value||$('to').max;
  const rows=loaded?raw.filter(a=>a.date>=lo&&a.date<=hi):demo;
  if(!customTitle&&lo&&hi)$('title').value='Mi recorrido '+lo.slice(0,4)+(lo.slice(0,4)===hi.slice(0,4)?'':'–'+hi.slice(0,4));
  $('save').disabled=true;m=null;
@@ -33,21 +33,22 @@ function refresh(){
 }
 async function openFile(file){
  if(!file||busy)return;
- pause();discard();$('save').disabled=true;message('Leyendo el historial…');loaded=false;raw=[];m=null;
+ streets.reset();pause();discard();$('save').disabled=true;message('Leyendo el historial…');loaded=false;raw=[];m=null;
  try{
   raw=parseTimeline(JSON.parse(await file.text()));loaded=true;
-  $('demo').hidden=true;$('filename').textContent=file.name;const lo=raw[0].date,hi=raw.at(-1).date;
+  $('demo').hidden=true;$('filename').textContent=file.name;const dates=raw.map(r=>r.date).sort(),lo=dates[0],hi=dates.at(-1);
   $('detail').textContent=lo+' – '+hi+' · Cambiar archivo';
   for(let id of ['from','to']){$(id).min=lo;$(id).max=hi}
-  const yr=String(new Date().getFullYear()-1);
-  const year=raw.some(a=>a.date.startsWith(yr))?yr:hi.slice(0,4);
-  $('from').value=lo.startsWith(year)?lo:year+'-01-01';$('to').value=hi.startsWith(year)?hi:year+'-12-31';
+  $('from').value=$('to').value='';
   customTitle=false;refresh()
  }catch(e){$('filename').textContent='Elige otro archivo';$('detail').textContent='Se necesita un JSON de Google Maps';$('demo').hidden=true;ctx.clearRect(0,0,900,1600);message(e instanceof SyntaxError?'El archivo no es un JSON válido.':e.message)}
 }
 $('file').onchange=e=>{openFile(e.target.files[0]);e.target.value=''};
 $('drop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('file').click()}};
 for(const name of ['dragover','dragleave','drop'])$('drop').addEventListener(name,e=>{e.preventDefault();$('drop').classList.toggle('over',name==='dragover');if(name==='drop')openFile(e.dataTransfer.files[0])});
+$('reset').onclick=()=>{if(!busy){$('from').value=$('to').value='';refresh()}};
+$('online').checked=false;
+$('online').onchange=()=>{streets.reset();refresh()};
 for(let id of ['from','to','duration','safe'])$(id).onchange=refresh;
 $('size').onchange=discard;$('title').oninput=()=>{customTitle=true;discard();update(frame)};
 $('help').onclick=()=>$('info').showModal();$('close').onclick=()=>$('info').close();
@@ -66,7 +67,7 @@ async function encode(canvas){
    for(let i=0;i<m.frames;i++){
     while(enc.encodeQueueSize>6&&!cancel&&!fault)await delay(8);
     if(cancel)return;if(fault)throw fault;
-    render(i);let frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/30),duration:Math.round((i+1)*1e6/30)-Math.round(i*1e6/30)});
+    await streets.ensure(m.states[i].cam);if(cancel)return;render(i);let frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/30),duration:Math.round((i+1)*1e6/30)-Math.round(i*1e6/30)});
     try{enc.encode(frame,{keyFrame:i%60===0})}finally{frame.close()}
     if(i%6===0){report(i);await delay(0)}
    }
@@ -76,11 +77,11 @@ async function encode(canvas){
  if(!window.MediaRecorder||!canvas.captureStream)throw Error('Abre la web en Chrome de escritorio para exportar.');
  let type=['video/mp4;codecs=avc1.420028','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
  if(!type)throw Error('El navegador no tiene un formato de video compatible.');
- render(0);const stream=canvas.captureStream(30),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:6500000}),chunks=[];
+ await streets.ensure(m.states[0].cam);render(0);const stream=canvas.captureStream(30),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:6500000}),chunks=[];
  const done=new Promise((ok,fail)=>{rec.ondataavailable=e=>chunks.push(e.data);rec.onstop=ok;rec.onerror=e=>fail(e.error)});
  rec.start();const begin=performance.now();
  try{for(let i=0;i<m.frames&&!cancel;i++){
-  render(i);if(i%5===0)report(i);await delay(Math.max(1,begin+(i+1)*1000/30-performance.now()))
+  await streets.ensure(m.states[i].cam);render(i);if(i%5===0)report(i);await delay(Math.max(1,begin+(i+1)*1000/30-performance.now()))
  }}finally{rec.stop();await done;stream.getTracks().forEach(t=>t.stop())}
  return new Blob(chunks,{type:type.split(';')[0]})
 }
@@ -88,13 +89,13 @@ $('save').onclick=async()=>{
  if(busy){cancel=true;return}
  if(!m||!loaded||!ready)return;
  pause();discard();busy=true;cancel=false;$('progress').hidden=false;$('save').textContent='Cancelar exportación';
- const inputs=document.querySelectorAll('input,select,#play');inputs.forEach(el=>el.disabled=true);
+ const inputs=document.querySelectorAll('input,select,#play,#reset');inputs.forEach(el=>el.disabled=true);
  try{
   let canvas=document.createElement('canvas');canvas.width=+$('size').value;canvas.height=canvas.width*16/9;
   const blob=await encode(canvas);if(cancel)return message('Exportación cancelada.');
   if(!blob?.size)throw Error('El navegador no generó el video.');
   const ext=blob.type.includes('mp4')?'mp4':'webm',link=$('download');
-  url=URL.createObjectURL(blob);link.href=url;link.download='Recorrido_'+$('from').value+'_'+$('to').value+'.'+ext;
+  url=URL.createObjectURL(blob);link.href=url;link.download='Recorrido_'+($('from').value||$('from').min)+'_'+($('to').value||$('to').max)+'.'+ext;
   link.textContent='Guardar '+ext.toUpperCase()+' · '+(blob.size/1e6).toFixed(1)+' MB';link.hidden=false;message('Tu video está listo.');update(m.frames-1)
  }catch(e){message('Error al exportar. Prueba 720p en Chrome. '+e.message)}finally{busy=false;$('progress').hidden=true;$('save').textContent='Exportar video ↓';inputs.forEach(el=>el.disabled=false)}
 };

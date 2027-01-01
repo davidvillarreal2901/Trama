@@ -85,7 +85,7 @@ function movie(raw,seconds,safe){
   let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity;
   for(let q of pts){a=Math.min(a,q.x);b=Math.max(b,q.x);c=Math.min(c,q.y);d=Math.max(d,q.y)}
   const x=(a+b)/2,y=(c+d)/2;
-  const urban=areas.slice(10).some(([,l,t,w])=>Math.abs(x-l-w/2)<.17&&Math.abs(y-t+w/2)<.17);
+  const urban=$('online').checked||areas.slice(10).some(([,l,t,w])=>Math.abs(x-l-w/2)<.17&&Math.abs(y-t+w/2)<.17);
   return [x,y,Math.min(370,Math.max(urban?.135:.39,(b-a)*1.36,(d-c)*1.12))]
  }
  let all=bounds(routes.flatMap(r=>[{x:r.xmin,y:r.ymin},{x:r.xmax,y:r.ymax}]));
@@ -100,6 +100,33 @@ function movie(raw,seconds,safe){
   let f=all[2]>1.5*w?(v-w)/(all[2]-w):u;
   q.cam=[mix(x,all[0],f),mix(y,all[1],f),v*(1+.6*(1-smooth(j/30/1.3)))];
  });
+ // Reserve close-ups when many years of travel compress a city into a few frames.
+ if($('online').checked){
+  const used=[],span=150,limit=Math.floor(duration*30);
+  for(let at=80;at<limit-51;at+=span){
+   const near=states.slice(at-55,at+56);
+   if(near.some(s=>s.cam[2]<.28))continue;
+   let pick=-1,best=-Infinity;
+   for(let j=at-23;j<=at+23;j++){
+    const q=states[j],r=routes[q.i];
+    if(r.hidden||raw[q.i].fly||r.km<.5||r.km>55)continue;
+    const unique=used.every(p=>Math.hypot(q.x-p.x,q.y-p.y)>.25);
+    const score=(unique?100:0)-Math.abs(at-j)+Math.min(8,r.km);
+    if(score>best){pick=j;best=score}
+   }
+   if(pick<0)continue;
+   const target=states[pick];used.push(target);
+   const radius=Math.min(50,pick,limit-pick-1);
+   const source=states.slice(pick-radius,pick+radius+1);
+   for(let h=-radius;h<=radius;h++){
+    const amount=smooth((radius-Math.abs(h))/(radius-12));
+    const q=source[Math.round(radius+h*(1-amount))];
+    const [x,y,w]=q.cam,goal=.158,zoom=Math.exp(mix(Math.log(w),Math.log(goal),amount));
+    const s=w>goal*1.3?(w-zoom)/(w-goal):amount;
+    states[pick+h]={...q,cam:[mix(x,target.x,s),mix(y,target.y,s),zoom]};
+   }
+  }
+ }
  return {total,states,routes,seconds,duration,frames}
 }
 const locals=[['Chapinero',-74.061,4.647],['Engativá',-74.132,4.702],['Teusaquillo',-74.092,4.633],['Usaquén',-74.031,4.695],['Kennedy',-74.15,4.625],['Suba',-74.083,4.746],['Palonegro',-73.184,7.127],['Cabecera',-73.108,7.115],['Girón',-73.17,7.067],['Floridablanca',-73.085,7.063],['El Rodadero',-74.23,11.2],['Taganga',-74.19,11.265]];
@@ -114,7 +141,7 @@ function draw(ctx,m,j,title){
   if(!alpha||X(l)>900||X(l+b)<0||Y(t)>1600||Y(t-h)<0)continue;
   ctx.globalAlpha=alpha;ctx.drawImage(pictures.get(n),X(l),Y(t),b*scale+.3,h*scale+.3)
  }
- ctx.globalAlpha=1;ctx.lineJoin='round';ctx.lineCap='round';
+ ctx.globalAlpha=1;if(loaded)streets.draw(ctx,q.cam,X,Y);ctx.lineJoin='round';ctx.lineCap='round';
  const paths=[];
  for(let i=0;i<=q.i;i++){
   const r=m.routes[i];if(r.hidden||X(r.xmin)>905||X(r.xmax)<-5||Y(r.ymax)>1605||Y(r.ymin)<-5||i!==q.i&&r.km<w*.1)continue;
@@ -149,9 +176,9 @@ function draw(ctx,m,j,title){
  }
  const n=fmt(q.km);let z=146;ctx.font='700 146px Inter';let nw=ctx.measureText(n).width;if(nw>630){z*=630/nw;nw=630}
  txt(n,398,271,z);txt('km',456+nw/2,270,49);
- txt(end?fmt(m.routes.length)+' trayectos · '+a.date.slice(0,4):months[+a.date.slice(5,7)-1]+' '+a.date.slice(0,4),450,341,36,false);
+ txt(end?fmt(m.routes.length)+(m.routes.length===1?' trayecto · ':' trayectos · ')+(m.routes[0].date.slice(0,4)===a.date.slice(0,4)?'':m.routes[0].date.slice(0,4)+'–')+a.date.slice(0,4):months[+a.date.slice(5,7)-1]+' '+a.date.slice(0,4),450,341,36,false);
  txt(title||'Mi recorrido',450,432,63,true,'Lora',785);
  let pos=168+564*clamp(j/30/m.duration);
  ctx.fillStyle='#ffffff70';ctx.fillRect(168,472,564,7);ctx.fillStyle='white';ctx.fillRect(168,472,pos-168,7);dot(pos,475,10,'white');
- txt('© OpenStreetMap contributors  ·  Natural Earth',450,1554,19,false)
+ txt(($('online').checked?'OpenFreeMap · © OpenMapTiles · ':'')+'© OpenStreetMap contributors · Natural Earth',450,1554,18,false)
 }
