@@ -1,0 +1,101 @@
+'use strict';
+const $=id=>document.getElementById(id),ctx=$('screen').getContext('2d',{alpha:false});
+let raw=[],m,ready=false,playing=false,frame=0,start=0,busy=false,cancel=false,url='',customTitle=false,loaded=false;
+const demo=[
+ [[-74.15,4.7],[-74.12,4.685],[-74.093,4.682],[-74.061,4.647],[-74.07,4.603]],
+ [[-74.07,4.603],[-74.09,4.628],[-74.135,4.666],[-74.15,4.7]],
+ [[-74.15,4.7],[-74.08,4.748],[-74.05,4.692],[-74.058,4.648]],
+ [[-74.058,4.648],[-74.093,4.644],[-74.13,4.625],[-74.105,4.6]],
+ [[-74.105,4.6],[-74.102,4.65],[-74.115,4.69],[-74.15,4.7]],
+ [[-74.15,4.7],[-73.18,7.12]]
+].map((p,i)=>({p,start:p[0],stop:p.at(-1),date:'2026-0'+(i+1)+'-01',fly:i===5,km:p.slice(1).reduce((s,b,j)=>s+distance(p[j],b),0)}));
+const message=s=>$('note').textContent=s;
+function discard(){if(url)URL.revokeObjectURL(url);url='';$('download').hidden=true}
+function update(j){
+ if(!m||!ready)return;
+ frame=clamp(j,0,m.frames-1);draw(ctx,m,frame,$('title').value.trim());$('scrub').value=frame/(m.frames-1)*1000;
+ $('clock').textContent=(frame/30).toFixed(1)+' / '+m.seconds+' s'
+}
+function pause(){playing=false;$('play').textContent='▶';$('play').ariaLabel='Reproducir'}
+function tick(now){if(!playing)return;update(Math.floor((now-start)*.03));if(frame===m.frames-1)pause();else requestAnimationFrame(tick)}
+$('play').onclick=()=>{if(!ready||!m||busy)return;if(playing)return pause();if(frame===m.frames-1)frame=0;start=performance.now()-frame/0.03;playing=true;$('play').textContent='Ⅱ';$('play').ariaLabel='Pausar';requestAnimationFrame(tick)};
+$('scrub').oninput=()=>{pause();if(m)update(Math.round((m.frames-1)*$('scrub').value/1000))};
+function refresh(){
+ pause();discard();let lo=$('from').value,hi=$('to').value;
+ const rows=loaded?raw.filter(a=>a.date>=lo&&a.date<=hi):demo;
+ if(!customTitle&&lo&&hi)$('title').value='Mi recorrido '+lo.slice(0,4)+(lo.slice(0,4)===hi.slice(0,4)?'':'–'+hi.slice(0,4));
+ $('save').disabled=true;m=null;
+ if(loaded&&(!rows.length||!hi||!lo)){ctx.clearRect(0,0,900,1600);$('clock').textContent='';return message(lo>hi?'La fecha inicial debe ser anterior o igual a la final.':'Sin trayectos en este intervalo. Revisa las fechas.')}
+ m=movie(rows,+$('duration').value,loaded&&$('safe').checked);
+ $('save').disabled=!ready||!loaded;
+ message(!ready?'Preparando los mapas…':loaded?fmt(rows.length)+' trayectos · '+fmt(m.total)+' km'+(m.routes.every(r=>r.hidden)?' · El filtro de privacidad oculta todas las líneas.':''):'Carga tu archivo para exportar.');
+ update(Math.floor(m.frames*(loaded?.5:.265)))
+}
+async function openFile(file){
+ if(!file||busy)return;
+ pause();discard();$('save').disabled=true;message('Leyendo el historial…');loaded=false;raw=[];m=null;
+ try{
+  raw=parseTimeline(JSON.parse(await file.text()));loaded=true;
+  $('demo').hidden=true;$('filename').textContent=file.name;const lo=raw[0].date,hi=raw.at(-1).date;
+  $('detail').textContent=lo+' – '+hi+' · Cambiar archivo';
+  for(let id of ['from','to']){$(id).min=lo;$(id).max=hi}
+  const yr=String(new Date().getFullYear()-1);
+  const year=raw.some(a=>a.date.startsWith(yr))?yr:hi.slice(0,4);
+  $('from').value=lo.startsWith(year)?lo:year+'-01-01';$('to').value=hi.startsWith(year)?hi:year+'-12-31';
+  customTitle=false;refresh()
+ }catch(e){$('filename').textContent='Elige otro archivo';$('detail').textContent='Se necesita un JSON de Google Maps';$('demo').hidden=true;ctx.clearRect(0,0,900,1600);message(e instanceof SyntaxError?'El archivo no es un JSON válido.':e.message)}
+}
+$('file').onchange=e=>{openFile(e.target.files[0]);e.target.value=''};
+$('drop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('file').click()}};
+for(const name of ['dragover','dragleave','drop'])$('drop').addEventListener(name,e=>{e.preventDefault();$('drop').classList.toggle('over',name==='dragover');if(name==='drop')openFile(e.dataTransfer.files[0])});
+for(let id of ['from','to','duration','safe'])$(id).onchange=refresh;
+$('size').onchange=discard;$('title').oninput=()=>{customTitle=true;discard();update(frame)};
+$('help').onclick=()=>$('info').showModal();$('close').onclick=()=>$('info').close();
+$('settings').onsubmit=e=>e.preventDefault();
+function report(i){$('progress').value=100*i/m.frames;message('Exportando '+Math.floor(100*i/m.frames)+' % · Mantén esta pestaña abierta.');update(i)}
+const delay=n=>new Promise(r=>setTimeout(r,n));
+async function encode(canvas){
+ const config={codec:'avc1.420028',width:canvas.width,height:canvas.height,framerate:30,bitrate:6500000,avc:{format:'avc'}};
+ const out=canvas.getContext('2d',{alpha:false}),render=i=>draw(out,m,i,$('title').value.trim());
+ if(window.VideoEncoder&&window.Mp4Muxer&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
+  const target=new Mp4Muxer.ArrayBufferTarget(),mux=new Mp4Muxer.Muxer({target,video:{codec:'avc',width:canvas.width,height:canvas.height,frameRate:30},fastStart:'in-memory'});
+  let fault;
+  const enc=new VideoEncoder({output:(chunk,meta)=>{try{mux.addVideoChunk(chunk,meta)}catch(e){fault=e}},error:e=>fault=e});
+  try{
+   enc.configure(config);
+   for(let i=0;i<m.frames;i++){
+    while(enc.encodeQueueSize>6&&!cancel&&!fault)await delay(8);
+    if(cancel)return;if(fault)throw fault;
+    render(i);let frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/30),duration:Math.round((i+1)*1e6/30)-Math.round(i*1e6/30)});
+    try{enc.encode(frame,{keyFrame:i%60===0})}finally{frame.close()}
+    if(i%6===0){report(i);await delay(0)}
+   }
+   await enc.flush();if(fault)throw fault;mux.finalize();return new Blob([target.buffer],{type:'video/mp4'})
+  }finally{if(enc.state!=='closed')enc.close()}
+ }
+ if(!window.MediaRecorder||!canvas.captureStream)throw Error('Abre la web en Chrome de escritorio para exportar.');
+ let type=['video/mp4;codecs=avc1.420028','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+ if(!type)throw Error('El navegador no tiene un formato de video compatible.');
+ render(0);const stream=canvas.captureStream(30),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:6500000}),chunks=[];
+ const done=new Promise((ok,fail)=>{rec.ondataavailable=e=>chunks.push(e.data);rec.onstop=ok;rec.onerror=e=>fail(e.error)});
+ rec.start();const begin=performance.now();
+ try{for(let i=0;i<m.frames&&!cancel;i++){
+  render(i);if(i%5===0)report(i);await delay(Math.max(1,begin+(i+1)*1000/30-performance.now()))
+ }}finally{rec.stop();await done;stream.getTracks().forEach(t=>t.stop())}
+ return new Blob(chunks,{type:type.split(';')[0]})
+}
+$('save').onclick=async()=>{
+ if(busy){cancel=true;return}
+ if(!m||!loaded||!ready)return;
+ pause();discard();busy=true;cancel=false;$('progress').hidden=false;$('save').textContent='Cancelar exportación';
+ const inputs=document.querySelectorAll('input,select,#play');inputs.forEach(el=>el.disabled=true);
+ try{
+  let canvas=document.createElement('canvas');canvas.width=+$('size').value;canvas.height=canvas.width*16/9;
+  const blob=await encode(canvas);if(cancel)return message('Exportación cancelada.');
+  if(!blob?.size)throw Error('El navegador no generó el video.');
+  const ext=blob.type.includes('mp4')?'mp4':'webm',link=$('download');
+  url=URL.createObjectURL(blob);link.href=url;link.download='Recorrido_'+$('from').value+'_'+$('to').value+'.'+ext;
+  link.textContent='Guardar '+ext.toUpperCase()+' · '+(blob.size/1e6).toFixed(1)+' MB';link.hidden=false;message('Tu video está listo.');update(m.frames-1)
+ }catch(e){message('Error al exportar. Prueba 720p en Chrome. '+e.message)}finally{busy=false;$('progress').hidden=true;$('save').textContent='Exportar video ↓';inputs.forEach(el=>el.disabled=false)}
+};
+refresh();loadMaps().then(()=>{ready=true;refresh()}).catch(()=>message('No se pudieron cargar los mapas. Comprueba la carpeta assets y recarga la página.'));
